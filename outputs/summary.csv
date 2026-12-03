@@ -1,0 +1,8 @@
+quantity,model_A,model_B
+"Robustness margin: the margin at the reference input, rho_x (measurement units)",0.379,1.807
+Nearest failure: sizing error in feature 1,-0.03,-1.50
+Nearest failure: sizing error in feature 2,-0.38,-1.01
+Margin over operational demands: mean (measurement units),0.378,1.836
+Margin over operational demands: standard deviation (measurement units),0.117,0.816
+Mean margin divided by its standard deviation,3.22,2.25
+"Probability of failure: direct Monte Carlo, N = 1e6 (95% interval)",6.69e-04 (6.19e-04 to 7.22e-04),1.49e-02 (1.46e-02 to 1.51e-02)
