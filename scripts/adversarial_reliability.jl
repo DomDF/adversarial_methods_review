@@ -5,7 +5,6 @@
     robustness versus reliability of two competing models
 
     Domenic Di Francesco, PhD, CEng (MIMechE)
-    Sustainability Mission, The Alan Turing Institute
 =#
 
 #=
@@ -36,9 +35,24 @@ using CSV, DataFrames
 using PrettyTables, Printf
 
 # Where the outputs are written
-const OUT  = joinpath(@__DIR__, "output")
+const OUT  = normpath(joinpath(@__DIR__, "..", "outputs"))
 const PLOT = joinpath(OUT, "plot_data")
 mkpath(PLOT)
+
+
+const SEED_A = 231123; const SEED_B = 250325
+
+# one seed => several named seeds - inspired by jax.random.split()
+function split_seed(seed::Int, vars::Symbol...)
+    # parent prng ensures reproducible generated seeds
+    parent_prng = Xoshiro(seed)
+    # one (ordered) reproducible seed per variable
+    return map(_ -> rand(parent_prng, UInt32) |> Int, vars) |> NamedTuple{vars}
+end
+
+const VARS = (:demands, :weights, :batches, :monte_carlo, :search_starts, :detection_check, :margins)
+
+const SEEDS_A = split_seed(SEED_A, VARS...); const SEEDS_B = split_seed(SEED_B, VARS..., :extra_error)
 
 #= ***************************************************************************
 The system (Figure 2 of the paper)
@@ -64,7 +78,7 @@ observe(y, u) = MU .* y' .+ SIGMA .* u
 
 # Draw n demands (observations and their states) from the operational distribution
 
-function sample_demands(n::Int; prng = MersenneTwister(231123))
+function sample_demands(n::Int; prng)
     y = rand(prng, Float32[-1, 1], n)
     x = observe(y, randn(prng, Float32, 2, n))
     return x, y
@@ -103,12 +117,12 @@ Model B  one hidden layer of 32 tanh units, trained on 8000 other demands,
          standard deviation EXTRA_ERROR_B in each feature.
 =#
 
-network_a(prng = MersenneTwister(231123)) =
+network_a(prng) =
     Chain(Dense(2 => 16, relu; init = Flux.glorot_uniform(prng)),
           Dense(16 => 16, relu; init = Flux.glorot_uniform(prng)),
           Dense(16 => 1; init = Flux.glorot_uniform(prng)))
 
-network_b(prng = MersenneTwister(231123)) =
+network_b(prng) =
     Chain(Dense(2 => 32, tanh; init = Flux.glorot_uniform(prng)),
           Dense(32 => 1; init = Flux.glorot_uniform(prng)))
 
@@ -131,18 +145,18 @@ end
 
 # Model A: demands measured as in operation
 
-function train_model_a()
-    model = sample_demands(8000; prng = Xoshiro(1)) |>
-        ((x, y),) -> train(network_a(Xoshiro(11)), x, y; seed = 21)
+function train_model_a(seeds = SEEDS_A)
+    model = sample_demands(8000; prng = Xoshiro(seeds.demands)) |>
+        ((x, y),) -> train(network_a(Xoshiro(seeds.weights)), x, y; seed = seeds.batches)
     return model
 end
 
 # Model B: other demands, each measurement carrying the extra error
 
-function train_model_b()
-    model = sample_demands(8000; prng = Xoshiro(2)) |>
-        ((x, y),) -> (x .+ EXTRA_ERROR_B .* randn(Xoshiro(3), Float32, size(x)), y) |>
-        ((x, y),) -> train(network_b(Xoshiro(12)), x, y; seed = 22)
+function train_model_b(seeds = SEEDS_B)
+    model = sample_demands(8000; prng = Xoshiro(seeds.demands)) |>
+        ((x, y),) -> (x .+ EXTRA_ERROR_B .* randn(Xoshiro(seeds.extra_error), Float32, size(x)), y) |>
+        ((x, y),) -> train(network_b(Xoshiro(seeds.weights)), x, y; seed = seeds.batches)
     return model
 end
 
@@ -230,39 +244,41 @@ function direct_mc(h, u)
 end
 
 #= ***************************************************************************
-Search power: from a search result to a likelihood (Section 4.1, Equation 14)
+Search power: from a search result to a likelihood (Section 5.3, Equations 16 and 17)
 *************************************************************************** =#
 
 #=
-The search: STARTS demands are sampled from D, and from each one the gradient
-search looks for a failure within a reach of c standard deviations of sizing
-error. The result is k, the number of starts that reached a failure. The power
-of the search is its number of starts and its reach.
+The search: STARTS (N_s in the paper) demands are sampled from D, and from each
+one the gradient search looks for a failure within a reach of w standard
+deviations of sizing error. The result is k, the number of starts that reached
+a failure. The power of the search is its number of starts and its reach. The
+reach, w in the paper, is the argument c in the code.
 
 A start reaches a failure when the margin of its demand, in standard
-deviations, is less than c: the search counts the demands within c of the
+deviations, is less than w: the search counts the demands within w of the
 failure region, where random testing counts the demands inside it. If the
 boundary of the failure domain is flat in standard deviation units and the
-search reaches every failure within c, the chance of that is
+search reaches every failure within w, the chance of that is Equation 16,
 
-    q_c(p) = Phi(Phi^-1(p) + c)
+    g_w(p) = Phi(Phi^-1(p) + w)
 
-and k is binomial. With c = 0 the search is random testing and q = p. As c
-grows q tends to 1 for any p > 0. Those are the two cases given in the paper.
-Equation 14 is the case k = 0 against k > 0, with d(p) = 1 - (1 - q_c(p))^STARTS.
-Neither condition is guaranteed, so q_c(p) is also measured (detection_check).
+and k is binomial, which gives the posterior of Equation 17. With w = 0 the
+search is random testing and g = p. As w grows g tends to 1 for any p > 0.
+Those are the two cases given in Section 4.1, where Equation 14 is the case
+k > 0 (a failure is found) against k = 0, with pi(p) = 1 - (1 - g_w(p))^STARTS.
+Neither condition is guaranteed, so g_w(p) is also measured (detection_check).
 =#
 
 const STARTS  = 200
-const REACHES = Float32[0, 0.5, 1, 1.5, 2]
+const REACHES = 0:0.5:2 |> collect .|> Float32
 
-# The chance that one start reaches a failure, for a probability of failure p and a reach c
+# Equation 16: the chance that one start reaches a failure, for a probability of failure p and a reach c
 
 detection(p, c) = cdf(Normal(), quantile(Normal(), p) + c)
 
 #=
-The assessor's uncertainty in p_fail is held on a grid, log-uniform a priori,
-and updated on k failures reached from n starts by a search of reach c.
+Equation 17: the assessor's uncertainty in p_fail is held on a grid, log-uniform
+a priori, and updated on k failures reached from n starts by a search of reach c.
 =#
 
 const LOG10_P = range(-6, -0.01; length = 1200)
@@ -312,15 +328,19 @@ end
 Assessment of one trained model
 *************************************************************************** =#
 
-function assess(m; seed::Int)
-    rng = Xoshiro(seed)
+const N_DEMANDS = 10^5
+
+# Each set of sizing errors is drawn from its own named seed, so changing the size of one leaves the others as they were
+
+function assess(m; seeds)
     hδ, hu = logit_raw(m), logit_std(m)
-    ρ, δ_star = nearest_failure(hδ, zeros(Float32, 2, 1))             # robustness margin at the reference input
-    mc = direct_mc(hu, randn(rng, Float32, 2, 1_000_000))              # probability of failure
-    margins = demand_margins(hδ, SIGMA .* randn(rng, Float32, 2, 4000))  # margin of every sampled demand
-    evidence = search_evidence(hu, randn(rng, Float32, 2, STARTS))
-    check = detection_check(hu, randn(rng, Float32, 2, 20_000), mc.p)
-    return (; ρ = ρ[1], δ_star = vec(δ_star), mc, margins, evidence, check, hδ)
+    sizing_errors(var, n) = randn(Xoshiro(seeds[var]), Float32, 2, n)
+    ρ, δ_star = nearest_failure(hδ, zeros(Float32, 2, 1))
+    mc = direct_mc(hu, sizing_errors(:monte_carlo, 1_000_000))
+    evidence = search_evidence(hu, sizing_errors(:search_starts, STARTS))
+    check = detection_check(hu, sizing_errors(:detection_check, 20_000), mc.p)
+    margins = demand_margins(hδ, SIGMA .* sizing_errors(:margins, N_DEMANDS))
+    return (; model = m, ρ = ρ[1], δ_star = vec(δ_star), mc, margins, evidence, check, hδ)
 end
 
 #= ***************************************************************************
@@ -372,8 +392,7 @@ end
 
 #=
 Table 5 of the paper, rebuilt from the results and formatted as it is printed
-there, so that every number in it can be checked. The search row is the search
-with the longest reach.
+there, so that every number in it can be checked.
 =#
 
 # An integer as a superscript, for powers of ten
@@ -381,16 +400,13 @@ with the longest reach.
 superscript(n) = join(Dict('-' => '⁻', '0' => '⁰', '1' => '¹', '2' => '²', '3' => '³', '4' => '⁴',
                            '5' => '⁵', '6' => '⁶', '7' => '⁷', '8' => '⁸', '9' => '⁹')[c] for c ∈ string(n))
 
-#=
-An estimate and its interval at one power of ten: 6.7 × 10⁻⁴ (6.2 to 7.2 × 10⁻⁴).
-The limits are given to a second decimal place when one would round to the estimate.
-=#
+# A number at its power of ten, to one decimal place: 3.1 × 10⁻⁴
 
-function with_interval(x, lo, hi)
+function power_of_ten(x)
     e = floor(Int, log10(x))
-    mantissa(v, digits) = Printf.format(Printf.Format("%.$(digits)f"), v / 10.0^e)
-    digits = mantissa(x, 1) ∈ (mantissa(lo, 1), mantissa(hi, 1)) ? 2 : 1
-    return "$(mantissa(x, 1)) × 10$(superscript(e)) ($(mantissa(lo, digits)) to $(mantissa(hi, digits)) × 10$(superscript(e)))"
+    mantissa = round(x / 10.0^e; digits = 1)
+    mantissa ≥ 10 && ((mantissa, e) = (mantissa / 10, e + 1))   # 9.96 rounds up to the next power
+    return @sprintf("%.1f × 10%s", mantissa, superscript(e))
 end
 
 # Describe an architecture from the network itself: every layer but the last is hidden
@@ -403,18 +419,13 @@ end
 
 function paper_table(a, b)
     row(label, f) = (quantity = label, model_A = f(a), model_B = f(b))
-    search = last(a.evidence)
     table_df = DataFrame([
-        (quantity = "Hidden layers", model_A = hidden_layers(network_a()), model_B = hidden_layers(network_b())),
+        row("Hidden layers", r -> hidden_layers(r.model)),
         (quantity = "Training data", model_A = "as measured in operation",
          model_B = "additional error of standard deviation $(EXTRA_ERROR_B) in each feature"),
         row("Robustness at the reference case, ρₓ(x̄)", r -> @sprintf("%.2f", r.ρ)),
         row("ρₓ(x) over x ~ D: mean (standard deviation)", r -> @sprintf("%.2f (%.2f)", margin_mean(r), margin_sd(r))),
-        row("p_fail, direct Monte Carlo, N = 10$(superscript(round(Int, log10(a.mc.n)))) (95% confidence interval)",
-            r -> with_interval(r.mc.p, r.mc.lo, r.mc.hi)),
-        row("Starts reaching a failure, k of N = $(search.n), at r = $(round(Int, search.c))", r -> string(last(r.evidence).k)),
-        row("p_fail given k: posterior median (90% credible interval)",
-            r -> last(r.evidence).translated |> q -> with_interval(q.mid, q.lo, q.hi)),
+        row("p_fail, direct Monte Carlo, N_MC = 10$(superscript(round(Int, log10(a.mc.n))))", r -> power_of_ten(r.mc.p)),
     ])
     return table_df
 end
@@ -425,7 +436,7 @@ Training and assessing the two models
 
 model_a = train_model_a(); model_b = train_model_b()
 
-a = assess(model_a, seed = 101); b = assess(model_b, seed = 102)
+a = assess(model_a; seeds = SEEDS_A); b = assess(model_b; seeds = SEEDS_B)
 
 models = (("A", a), ("B", b))
 
@@ -472,7 +483,7 @@ Plot data
 
 #=
 One tidy data frame for each thing a figure draws, at full precision.
-demo/figures.R reads the files written from these and nothing else.
+The figures of the paper are drawn from the files written from these and nothing else.
 =#
 
 # The reference case and the sizing error of each feature
@@ -527,4 +538,4 @@ for (name, df) ∈ (("system", system_df), ("models", models_df), ("margins", ma
     CSV.write(joinpath(PLOT, "$name.csv"), df)
 end
 
-println("\nWrote $(OUT)/{summary,search_power}.csv, $(OUT)/table_5.md and $(PLOT)/*.csv. Draw the figures with: Rscript demo/figures.R")
+println("\nWrote $(OUT)/{summary,search_power}.csv, $(OUT)/table_5.md and $(PLOT)/*.csv.")

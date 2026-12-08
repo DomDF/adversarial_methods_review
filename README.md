@@ -8,7 +8,7 @@ The example compares two small neural networks that screen inspection data (acce
 
 1. **Ranking models by robustness need not match their reliability.**
    
-2. **Adversarial testing requires it's 'quality' of search characterised to update a reliability estimate.**
+2. **Adversarial testing requires its 'quality' of search characterised to update a reliability estimate.**
 
 ## Repository structure
 
@@ -17,18 +17,17 @@ The example compares two small neural networks that screen inspection data (acce
 ├── Project.toml                      # Julia environment
 ├── Manifest.toml                     # exact package versions used for the paper
 ├── scripts/
-│   ├── adversarial_reliability.jl    # trains both models, runs all analyses, writes outputs/
-│   └── figures.R                     # draws Figures 5 and 6 from outputs/plot_data/
+│   └── adversarial_reliability.jl    # trains both models, runs all analyses, writes outputs/
 └── outputs/
     ├── table_5.md                    # Table 5 of the paper
     ├── summary.csv                   # robustness and reliability summary for both models
     ├── search_power.csv              # posterior summaries of p_fail for each search reach
-    └── plot_data/                    # data behind the figures
+    └── plot_data/                    # data behind Figures 5 and 6
 ```
 
 ## Reproducing the results
 
-**Requirements:** Julia (tested with 1.XX) and R with `ggplot2` (for the figures only).
+**Requirements:** Julia (tested with 1.13).
 
 From the repository root:
 
@@ -38,10 +37,9 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 
 # 2. Train both models and run the analysis (writes to outputs/)
 julia --project=. scripts/adversarial_reliability.jl
-
 ```
 
-All random number generators are seeded, so results should match the paper.
+Every random draw has its own named seed, split from one parent seed per model (`split_seed()` in the script), so results should match the paper.
 
 ## Citation
 
