@@ -47,7 +47,7 @@ All random number generators are seeded, so results should match the paper.
 
 If you use this code, please cite the paper (above) and this archived version:
 
-> Di Francesco, D. (2026). Analysis code for: 'Interpreting adversarial evidence in risk-based assurance of complex models'. Zenodo. https://doi.org/10.5281/zenodo.XXXXXXX
+> Di Francesco, D. (2026). Analysis code for: 'Interpreting adversarial evidence in risk-based assurance of complex models'.
 
 ## Acknowledgements
 
