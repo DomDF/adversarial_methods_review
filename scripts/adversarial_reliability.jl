@@ -9,42 +9,17 @@
 =#
 
 #=
-Two competing models screen the same inspection data. They differ in architecture
-and in the data they were trained on. One adversarial method, a gradient search
-for failures, is applied to both.
+Two competing models screen the same data. A gradient search for failures, is applied to both.
 
-Performance is put on one outcome scale: the margin of a demand, which is the
-sizing error the model can absorb on that demand before it fails. A margin of
-zero or less is a failure. That failure region is the same for any model. Each
-model has its own distribution of margin over the demands met in operation.
+Performance is put on one outcome scale: the sizing error the model can absorb on that demand before it fails. 
+A margin of zero or less is a failure. That failure region is the same for any model. 
 
-The example makes two points.
+* A lower robustness margin can be associated with a higher reliability.
 
-  1. A lower robustness margin can go with a higher reliability. The robustness
-     margin rho_x (Equation 1) is the margin at one reference input: where a
-     model's distribution is centred. The probability of failure (Equation 2)
-     is how much of the distribution lies in the failure region. Model A has
-     the smaller robustness margin and the smaller probability of failure. If
-     a failure of either model has the same consequence, the model with the
-     larger robustness margin is the higher risk.
-
-  2. A search result says something about reliability only through the power
-     of the search (Equation 14). A search counts the demands within its reach
-     of the failure region, not the demands inside it. Here the power is
-     translated into a likelihood, the likelihood is checked by measurement,
-     and the result of the search is used to update the probability of failure
-     of each model.
+* An adversarial result says something about reliability only through the quality of the search.
 
 This is a constructed illustration, not a benchmark.
 
-The script can be run line by line, or all at once from the repository root:
-    julia --project=demo demo/robustness_vs_risk.jl
-
-Outputs: demo/output/summary.csv and demo/output/search_power.csv (the two
-         working tables), demo/output/table_5.md (Table 5 of the paper), and
-         demo/output/plot_data/*.csv (the data behind the three figures).
-         The figures are drawn from the plot data with ggplot2:
-    Rscript demo/figures.R
 =#
 
 #= ***************************************************************************
